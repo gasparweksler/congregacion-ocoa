@@ -153,10 +153,16 @@ export async function proposeAutoAssignAction(
   // Cuántas responsabilidades lleva ya cada hermano este mes.
   const cargaPrevia = new Map<string, number>();
 
+  // Las reuniones que son de ESTE mes; el resto de la ventana (la última de
+  // antes, la primera de después) solo sirven para no repetir a nadie dos
+  // reuniones seguidas al cambiar de mes.
+  const delMes = new Set<string>();
+
   for (const { date, day } of fechas) {
     const dateISO = `${year}-${String(month).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
     // Misma regla que usa la pantalla para emparejar fecha y reunión.
     const reunion = findWeekMeeting(meetings, date, day);
+    if (reunion) delMes.add(reunion.id);
 
     const partNames: string[] = [];
     const respNames: string[] = [];
@@ -204,6 +210,31 @@ export async function proposeAutoAssignAction(
         category: cat.key,
       });
     }
+  }
+
+  // Las reuniones de al lado (la última del mes pasado, la primera del que
+  // viene). No se reparten ni cuentan para la carga del mes: están aquí para
+  // que a nadie le toque la última reunión de un mes y, seguida, la primera
+  // del siguiente.
+  const yaPuestas = new Set(contexts.map((c) => c.dateISO));
+  for (const m of meetings) {
+    if (delMes.has(m.id)) continue;
+    const d = m.date;
+    const dateISO = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (yaPuestas.has(dateISO)) continue;
+    const respNames = m.assignments
+      .filter((a) => SLOTS_PUBLICADOR.some((r) => r.key === a.slotKey))
+      .flatMap((a) => [a.primaryName, a.secondaryName])
+      .filter((n): n is string => !!n?.trim());
+    if (respNames.length === 0) continue;
+    yaPuestas.add(dateISO);
+    contexts.push({
+      dateISO,
+      label: m.weekLabel ?? dateISO,
+      partNames: [],
+      respNames,
+      partLabelByName: {},
+    });
   }
 
   if (positions.length === 0) {

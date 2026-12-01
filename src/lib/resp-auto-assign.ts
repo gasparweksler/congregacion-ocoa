@@ -14,7 +14,11 @@
 //      informa del conflicto en vez de ocultarlo.
 //   4. Reparto equilibrado: entre los candidatos válidos va el que menos carga
 //      lleva en el mes (contando lo que ya tenía antes de repartir).
-//   5. Entre iguales, al azar, para que no salgan siempre los mismos.
+//   5. Turnos espaciados: entre los que llevan la misma carga va el que lleva
+//      MÁS reuniones sin que le toque. Sin esta regla, el azar de la regla 6
+//      hacía que a un hermano le tocaran dos reuniones seguidas mientras otro,
+//      igual de libre, no salía en toda la hoja.
+//   6. Entre iguales, al azar, para que no salgan siempre los mismos.
 // ============================================================================
 
 import { normalizeName } from "@/lib/assignment-stats";
@@ -122,6 +126,35 @@ export function autoAssign(
     );
   }
 
+  // --- Turnos: en qué reuniones le toca a cada hermano ---------------------
+  // Las reuniones, numeradas por orden de fecha: la 0, la 1, la 2… Así "dos
+  // reuniones seguidas" es una resta, y da igual que una sea de entre semana y
+  // la siguiente de fin de semana.
+  const indiceDe = new Map<string, number>(
+    [...new Set(meetings.map((m) => m.dateISO))].sort().map((d, i) => [d, i]),
+  );
+  const turnos = new Map<string, number[]>(); // nombre -> reuniones que le tocan
+  const apuntarTurno = (nombre: string, dateISO: string) => {
+    const i = indiceDe.get(dateISO);
+    const clave = normalizeName(nombre);
+    if (i === undefined || !clave) return;
+    const suyos = turnos.get(clave);
+    if (suyos) suyos.push(i);
+    else turnos.set(clave, [i]);
+  };
+  // Lo que ya estaba repartido cuenta como turno: el mes no empieza en blanco.
+  for (const m of meetings) for (const n of m.respNames) apuntarTurno(n, m.dateISO);
+
+  /**
+   * Cuántas reuniones lleva sin que le toque, mirando hacia atrás y hacia
+   * delante. Infinito si no le toca ninguna: ese es el más descansado.
+   */
+  const descanso = (nombre: string, idx: number): number => {
+    const suyos = turnos.get(normalizeName(nombre));
+    if (!suyos || suyos.length === 0) return Infinity;
+    return Math.min(...suyos.map((i) => Math.abs(i - idx)));
+  };
+
   const porCategoria = new Map<string, Candidate[]>();
   for (const c of candidates) {
     for (const cat of c.categories) {
@@ -185,9 +218,21 @@ export function autoAssign(
     // Regla 4: menor carga total (la previa más lo ya repartido).
     const carga = (c: Candidate) => c.loadBefore + (added.get(c.publisherId) ?? 0);
     const minima = Math.min(...elegibles.map(carga));
-    const empatados = elegibles.filter((c) => carga(c) === minima);
+    const menosCargados = elegibles.filter((c) => carga(c) === minima);
 
-    // Regla 5: azar entre los que empatan.
+    // Regla 5: de esos, el que lleva más reuniones sin que le toque. Es lo que
+    // evita los turnos pegados (el sábado y, otra vez, el jueves siguiente)
+    // mientras otro hermano igual de libre no sale en toda la hoja.
+    const idx = indiceDe.get(pos.dateISO);
+    let empatados = menosCargados;
+    if (idx !== undefined && menosCargados.length > 1) {
+      const masDescansado = Math.max(
+        ...menosCargados.map((c) => descanso(c.name, idx)),
+      );
+      empatados = menosCargados.filter((c) => descanso(c.name, idx) === masDescansado);
+    }
+
+    // Regla 6: azar entre los que empatan.
     const elegido = empatados[Math.floor(random() * empatados.length) % empatados.length];
 
     const m = porFecha.get(pos.dateISO);
@@ -210,6 +255,7 @@ export function autoAssign(
     added.set(elegido.publisherId, (added.get(elegido.publisherId) ?? 0) + 1);
     ocupadosAqui.add(normalizeName(elegido.name));
     ocupados.set(pos.dateISO, ocupadosAqui);
+    apuntarTurno(elegido.name, pos.dateISO);
   }
 
   // Orden final por fecha y casilla, para que la vista previa se lea bien.

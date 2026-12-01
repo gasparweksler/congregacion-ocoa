@@ -10,6 +10,9 @@
 //   6. Quien está en varias categorías: su carga suma todas.
 //   7. Se respeta la carga previa del mes.
 //   8. El azar varía el reparto, pero con la misma semilla sale igual.
+//   9. Quien conduce la Atalaya no recibe nada en el fin de semana.
+//  10. Turnos espaciados: a nadie le tocan dos reuniones seguidas si hay con
+//      quién turnarse, ni siquiera al cambiar de mes.
 //
 //  No toca la base de datos.
 //    npx tsx scripts/test-asignacion-automatica.mts
@@ -307,5 +310,94 @@ console.log("\n9. El conductor de la Atalaya, libre el fin de semana");
   );
 }
 
+
+// --- 10. Turnos espaciados: nada de dos reuniones seguidas ----------------
+console.log("\n10. A nadie le tocan dos reuniones seguidas");
+{
+  // El caso real: 7 reuniones en el mes y solo 3 hermanos de audio. Repetir es
+  // inevitable (3+2+2), pero pegado no: entre turno y turno hay descanso.
+  const MES = [
+    "2026-12-10",
+    "2026-12-12",
+    "2026-12-17",
+    "2026-12-19",
+    "2026-12-24",
+    "2026-12-26",
+    "2026-12-31",
+  ];
+  const soloAudio = (fechas: string[]): Position[] =>
+    fechas.map((dateISO) => ({
+      dateISO,
+      day: "JUEVES" as const,
+      slotKey: "r_audio",
+      slotLabel: "Audio",
+      category: "AUDIO",
+    }));
+  const tres = ["Cecil", "Luis", "Juan"].map((n) => hermano(n, ["AUDIO"]));
+
+  let pegados = 0;
+  let desparejos = 0;
+  for (let semilla = 1; semilla <= 20; semilla++) {
+    const r = autoAssign(soloAudio(MES), reuniones(MES), tres, makeRandom(semilla));
+    const seguidas = MES.map((f) => r.proposals.find((p) => p.dateISO === f)?.name);
+    for (let i = 1; i < seguidas.length; i++) {
+      if (seguidas[i] && seguidas[i] === seguidas[i - 1]) pegados++;
+    }
+    const totales = tres.map((c) => r.proposals.filter((p) => p.name === c.name).length);
+    if (Math.max(...totales) - Math.min(...totales) > 1) desparejos++;
+  }
+  check(pegados === 0, `en 20 repartos distintos, ningún turno pegado (${pegados})`);
+  check(desparejos === 0, `y el reparto sigue siendo parejo (${desparejos} desparejos)`);
+
+  // Con la misma carga, le toca al que lleva más tiempo sin salir.
+  {
+    const fechas = ["2026-12-03", "2026-12-05", "2026-12-10", "2026-12-12", "2026-12-17"];
+    const ctx = reuniones(fechas);
+    ctx[1].respNames = ["Ana"]; // a Ana le tocó la reunión anterior
+    ctx[4].respNames = ["Beto"]; // a Beto, una del final
+    const r = autoAssign(
+      soloAudio(["2026-12-10"]),
+      ctx,
+      [hermano("Ana", ["AUDIO"], 1), hermano("Beto", ["AUDIO"], 1)],
+      makeRandom(1),
+    );
+    check(
+      r.proposals[0]?.name === "Beto",
+      `con la misma carga sale el que lleva más sin salir (${r.proposals[0]?.name})`,
+    );
+  }
+
+  // El cambio de mes: la reunión de al lado también cuenta.
+  {
+    const fechas = ["2026-11-28", "2026-12-03", "2026-12-05"];
+    const ctx = reuniones(fechas);
+    ctx[0].respNames = ["Ana"]; // última reunión del mes pasado
+    const r = autoAssign(
+      soloAudio(["2026-12-03"]),
+      ctx,
+      [hermano("Ana", ["AUDIO"]), hermano("Beto", ["AUDIO"])],
+      makeRandom(1),
+    );
+    check(
+      r.proposals[0]?.name === "Beto",
+      `quien cerró el mes pasado no abre el siguiente (${r.proposals[0]?.name})`,
+    );
+  }
+
+  // Y si no hay con quién turnarse, repite: antes eso que dejar el puesto solo.
+  {
+    const fechas = ["2026-12-03", "2026-12-05", "2026-12-10"];
+    const r = autoAssign(
+      soloAudio(fechas),
+      reuniones(fechas),
+      [hermano("Ana", ["AUDIO"])],
+      makeRandom(1),
+    );
+    check(
+      r.proposals.length === 3 && r.proposals.every((p) => p.name === "Ana"),
+      "con un solo hermano disponible repite, en vez de dejar el puesto vacío",
+    );
+  }
+}
 console.log(fallos === 0 ? "\nTodo correcto." : `\n${fallos} comprobación(es) fallaron.`);
 process.exit(fallos === 0 ? 0 : 1);
