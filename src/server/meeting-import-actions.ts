@@ -83,8 +83,8 @@ export async function importMeetingsAction(
       (resumen.completadas
         ? ` En ${resumen.completadas} de ellas se completaron las canciones y la lectura semanal que faltaban (las asignaciones no se tocaron).`
         : "") +
-      (resumen.conOraciones
-        ? ` A ${resumen.conOraciones} se les añadió la casilla de oración que faltaba, vacía.`
+      (resumen.conCasillasFijas
+        ? ` A ${resumen.conCasillasFijas} se les repusieron las casillas fijas que faltaban (presidente, oraciones y lector del Estudio Bíblico), vacías.`
         : ""),
   };
 }

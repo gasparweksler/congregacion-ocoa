@@ -80,7 +80,8 @@
     "db:migrate-asistencia": "tsx scripts/migrate-asistencia.mts",
     "db:migrate-capitanes": "tsx scripts/migrate-capitanes.mts",
     "db:migrate-acomodadores": "tsx scripts/migrate-acomodadores.mts",
-    "test:acomodadores": "tsx scripts/test-acomodadores.mts"
+    "test:acomodadores": "tsx scripts/test-acomodadores.mts",
+    "db:casillas-fijas": "tsx scripts/migrate-casillas-fijas.mts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

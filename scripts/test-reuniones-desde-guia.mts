@@ -6,7 +6,8 @@
 //   2. Que el camino del PDF y el del Excel dejen LO MISMO: se escribe la
 //      planilla con la guía, se vuelve a leer con el lector del Excel y se
 //      compara con lo que produce el camino directo.
-//   3. La creación de verdad contra la base: las dos oraciones siempre, sin
+//   3. La creación de verdad contra la base: las casillas fijas siempre (el
+//      presidente, las dos oraciones y el lector del Estudio Bíblico), sin
 //      duplicados al repetir, sin tocar lo que ya había y sin salirse de la
 //      congregación. Se hace en congregaciones de prueba que se borran al
 //      final (y se limpian restos de ejecuciones anteriores).
@@ -376,17 +377,105 @@ try {
     where: { id: reuniones[0].id },
     include: { assignments: true },
   });
-  check(r3.conOraciones === 1, "a la reunión vieja se le reponen las oraciones", JSON.stringify(r3));
+  check(
+    r3.conCasillasFijas === 1,
+    "a la reunión vieja se le reponen las casillas fijas",
+    JSON.stringify(r3),
+  );
   check(
     SLOTS_SIEMPRE.every((k) => arreglada!.assignments.some((a) => a.slotKey === k)),
-    "las dos están otra vez",
+    "están las cuatro otra vez",
   );
+  {
+    // Y cada una en su sitio: el presidente abre y el lector va justo antes
+    // de la oración final, sin desordenar lo que ya había.
+    const puesto = (k: string) =>
+      arreglada!.assignments.find((a) => a.slotKey === k)!.order;
+    check(
+      puesto("j_presidente") < puesto("j_oracion_inicio") &&
+        puesto("j_oracion_inicio") < puesto("j_lectura"),
+      "el presidente vuelve al principio, delante de la oración de inicio",
+      arreglada!.assignments
+        .filter((a) => a.order < 100)
+        .sort((a, b) => a.order - b.order)
+        .map((a) => `${a.order}:${a.slotKey}`)
+        .join(" "),
+    );
+    check(
+      puesto("j_vc_lector") > puesto("j_vc_conductor") &&
+        puesto("j_vc_lector") < puesto("j_oracion_final"),
+      "y el lector del Estudio Bíblico, detrás del conductor y antes de la oración final",
+    );
+    const ordenes = arreglada!.assignments
+      .filter((a) => a.order < 100)
+      .map((a) => a.order);
+    check(
+      new Set(ordenes).size === ordenes.length,
+      "sin dos casillas en el mismo puesto",
+      ordenes.sort((a, b) => a - b).join(","),
+    );
+  }
   check(
     arreglada!.assignments.find((a) => a.slotKey === "j_lectura")?.primaryName ===
       "Hermano Que Ya Estaba",
     "y el nombre que ya había sigue intacto",
   );
   check(r3.creadas === 0, "sin crear reuniones de más");
+
+  // --- Un título ya escrito a mano no se repite ---
+  // Quien no tenía la casilla del presidente solía escribirlo encima de otra
+  // (la de la oración de inicio, por ejemplo). Reponer no puede dejarle dos
+  // "Presidente de la reunión" en la misma reunión.
+  await prisma.meetingAssignment.deleteMany({
+    where: { meetingId: reuniones[1].id, slotKey: { in: SLOTS_SIEMPRE } },
+  });
+  const primera = await prisma.meetingAssignment.findFirst({
+    where: { meetingId: reuniones[1].id },
+    orderBy: { order: "asc" },
+  });
+  await prisma.meetingAssignment.update({
+    where: { id: primera!.id },
+    data: { label: "Presidente de la reunión", primaryName: "Hermano A Mano" },
+  });
+  // El lector, además, suele escribirse sin el "del": "Lector Estudio
+  // Bíblico". Es el mismo título y tampoco se puede repetir.
+  const vc = await prisma.meetingAssignment.findFirst({
+    where: { meetingId: reuniones[1].id, section: "VC" },
+    orderBy: { order: "desc" },
+  });
+  await prisma.meetingAssignment.update({
+    where: { id: vc!.id },
+    data: { label: "Lector Estudio Bíblico", primaryName: "Hermano Lector A Mano" },
+  });
+  await crearReunionesDesdeSemanas(semanas, quien);
+  const aMano = await prisma.meeting.findUnique({
+    where: { id: reuniones[1].id },
+    include: { assignments: true },
+  });
+  const presidentes = aMano!.assignments.filter(
+    (a) => a.label === "Presidente de la reunión",
+  );
+  check(
+    presidentes.length === 1,
+    "el título que ya estaba escrito no se duplica",
+    `${presidentes.length}`,
+  );
+  check(
+    presidentes[0].primaryName === "Hermano A Mano",
+    "y el hermano que estaba puesto sigue ahí",
+  );
+  const lectores = aMano!.assignments.filter((a) =>
+    /lector/i.test(a.label),
+  );
+  check(
+    lectores.length === 1 && lectores[0].primaryName === "Hermano Lector A Mano",
+    'el "Lector Estudio Bíblico" escrito sin el "del" tampoco se duplica',
+    lectores.map((a) => a.label).join(" | "),
+  );
+  check(
+    aMano!.assignments.some((a) => a.slotKey === "j_oracion_inicio"),
+    "las demás casillas fijas sí se reponen",
+  );
 
   // --- Separación por congregación ---
   const deB = await prisma.meeting.count({ where: { congregationId: unaB.id } });

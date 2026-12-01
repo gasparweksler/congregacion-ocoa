@@ -157,8 +157,8 @@ export async function crearReunionesDesdeGuiaAction(
       (resumen.completadas
         ? ` En ${resumen.completadas} se completaron las canciones y la lectura semanal que faltaban.`
         : "") +
-      (resumen.conOraciones
-        ? ` A ${resumen.conOraciones} se les añadió la casilla de oración que faltaba, vacía.`
+      (resumen.conCasillasFijas
+        ? ` A ${resumen.conCasillasFijas} se les repusieron las casillas fijas que faltaban (presidente, oraciones y lector del Estudio Bíblico), vacías.`
         : ""),
     avisos,
   };

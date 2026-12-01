@@ -9,9 +9,9 @@
 //   · Una reunión que ya existe NO se toca: ni sus nombres ni sus
 //     asignaciones. Como mucho se le completan los datos del programa impreso
 //     (lectura semanal y canciones) que estuvieran vacíos.
-//   · Las casillas que quedarían vacías no se crean… salvo las dos oraciones,
-//     que van siempre: abren y cierran la reunión, y sin ellas el programa
-//     impreso salía sin "Canción final y oración".
+//   · Las casillas que quedarían vacías no se crean… salvo las fijas (el
+//     presidente, las dos oraciones y el lector del Estudio Bíblico), que van
+//     siempre aunque el programa no las traiga: ver SLOTS_SIEMPRE.
 //   · Si dos personas crean la misma semana a la vez, gana la primera y la
 //     segunda se cuenta como omitida, no revienta.
 //
@@ -34,20 +34,34 @@ function newToken(): string {
 }
 
 /**
- * Las dos oraciones se crean siempre, aunque nadie las tenga asignada todavía.
+ * Casillas que se crean SIEMPRE, aunque el programa importado no las traiga y
+ * aunque todavía no tengan a nadie.
  *
- * Son parte de la reunión (la abren y la cierran), no una asignación opcional:
- * si la casilla no existe, el programa impreso se queda sin la canción final
- * ni la oración, y en la reunión no hay dónde escribir al hermano.
+ * No son asignaciones opcionales: están en todas las reuniones de entre
+ * semana, y si la casilla no existe no hay dónde escribir al hermano.
+ *
+ *  · El PRESIDENTE dirige la reunión y las dos ORACIONES la abren y la
+ *    cierran. Sin la casilla de la oración final, el programa impreso salía
+ *    hasta sin "Canción final y oración".
+ *  · El LECTOR DEL ESTUDIO BÍBLICO no viene en la Guía de actividades (el PDF
+ *    solo nombra la parte, no quién lee), pero lo hay todas las semanas.
+ *
+ * El orden es el de JUEVES_SLOTS: el presidente abre, y el lector va justo
+ * antes de la oración final.
  */
-export const SLOTS_SIEMPRE = ["j_oracion_inicio", "j_oracion_final"];
+export const SLOTS_SIEMPRE = [
+  "j_presidente",
+  "j_oracion_inicio",
+  "j_vc_lector",
+  "j_oracion_final",
+];
 
 export type ResumenCreacion = {
   creadas: number;
   omitidas: number;
   completadas: number;
-  /** Reuniones que ya existían y a las que se les añadió alguna oración. */
-  conOraciones: number;
+  /** Reuniones que ya existían y a las que se les repuso alguna casilla fija. */
+  conCasillasFijas: number;
 };
 
 export async function crearReunionesDesdeSemanas(
@@ -60,13 +74,13 @@ export async function crearReunionesDesdeSemanas(
     creadas: 0,
     omitidas: 0,
     completadas: 0,
-    conOraciones: 0,
+    conCasillasFijas: 0,
   };
 
   for (const w of weeks) {
     const existing = await prisma.meeting.findFirst({
       where: { congregationId: cong, day: MEETING_DAYS.JUEVES, date: w.date },
-      include: { assignments: { select: { slotKey: true, order: true } } },
+      include: { assignments: { select: { slotKey: true, order: true, label: true } } },
     });
 
     if (existing) {
@@ -78,8 +92,8 @@ export async function crearReunionesDesdeSemanas(
         await prisma.meeting.update({ where: { id: existing.id }, data: faltantes });
         resumen.completadas++;
       }
-      // Y se añaden las oraciones si le faltan: vacías, sin tocar nada más.
-      if (await ponerOracionesQueFalten(existing)) resumen.conOraciones++;
+      // Y se reponen las casillas fijas que le falten: vacías, sin tocar nada más.
+      if (await ponerCasillasFijasQueFalten(existing)) resumen.conCasillasFijas++;
       resumen.omitidas++;
       continue;
     }
@@ -95,7 +109,7 @@ export async function crearReunionesDesdeSemanas(
         const sectionOk = sectionAllowsSecondary(s.section);
         const secondaryName = sectionOk ? d.s || null : null;
         const allowsSecondary = sectionOk && (s.allowTwo || !!secondaryName);
-        // Las casillas que quedarían vacías no se crean; las dos oraciones sí.
+        // Las casillas que quedarían vacías no se crean; las fijas sí.
         if (
           !d.label &&
           !primaryName &&
@@ -180,42 +194,103 @@ export async function crearReunionesDesdeSemanas(
 }
 
 /**
- * Añade a una reunión que ya existe las oraciones que le falten, vacías.
- *
- * No duplica: solo crea la que no está. No toca ninguna otra casilla ni
- * ningún nombre. La de inicio se coloca al principio y la final al final, para
- * que la reunión y el programa impreso las enseñen en su sitio.
+ * Para comparar títulos escritos a mano: sin tildes, sin artículos y en
+ * minúsculas, así "Lector Estudio Bíblico" y "Lector del Estudio Bíblico" son
+ * el mismo título.
  */
-async function ponerOracionesQueFalten(meeting: {
+function claveDeTitulo(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b(de|del|la|el|los|las)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Dónde entra una casilla fija que falta: justo detrás de la última que la
+ * precede en el programa o, si no hay ninguna delante, en el puesto de la
+ * primera que va detrás. Así cae en su sitio sin mover el orden de lo demás.
+ */
+function ordenDeInsercion(
+  canon: string[],
+  actuales: { slotKey: string; order: number }[],
+  key: string,
+): number {
+  const puesto = canon.indexOf(key);
+  const conocidas = actuales
+    .map((a) => ({ order: a.order, pos: canon.indexOf(a.slotKey) }))
+    .filter((a) => a.pos >= 0);
+  const delante = conocidas.filter((a) => a.pos < puesto);
+  if (delante.length > 0) return Math.max(...delante.map((a) => a.order)) + 1;
+  const detras = conocidas.filter((a) => a.pos > puesto);
+  if (detras.length > 0) {
+    const primera = Math.min(...detras.map((a) => a.order));
+    // Si el puesto de delante está libre, se mete ahí y no se mueve nadie.
+    const hueco = primera - 1;
+    return hueco >= 0 && !actuales.some((a) => a.order === hueco) ? hueco : primera;
+  }
+  // Ninguna casilla del programa: solo queda mirar si abre o cierra.
+  if (actuales.length === 0) return 0;
+  const ordenes = actuales.map((a) => a.order);
+  return puesto === 0 ? Math.min(...ordenes) : Math.max(...ordenes) + 1;
+}
+
+/**
+ * Repone en una reunión que ya existe las casillas fijas que le falten,
+ * vacías.
+ *
+ * No duplica ni toca ningún nombre: solo crea la que no está, y tampoco esa
+ * si el título ya está escrito en otra casilla (alguien que puso "Presidente
+ * de la reunión" a mano en la de al lado no se encuentra con dos).
+ */
+export async function ponerCasillasFijasQueFalten(meeting: {
   id: string;
-  assignments: { slotKey: string; order: number }[];
+  assignments: { slotKey: string; order: number; label: string }[];
 }): Promise<boolean> {
   const juevesSlots = slotsForDay(MEETING_DAYS.JUEVES);
-  const faltan = SLOTS_SIEMPRE.filter(
-    (k) => !meeting.assignments.some((a) => a.slotKey === k),
-  );
-  if (faltan.length === 0) return false;
-
+  const canon = juevesSlots.map((s) => s.key);
   // Las responsabilidades mensuales van en 100 y pico: se dejan fuera para
   // que la oración final no acabe detrás de ellas.
-  const ordenes = meeting.assignments.map((a) => a.order).filter((o) => o < 100);
-  const ultimo = ordenes.length > 0 ? Math.max(...ordenes) : 0;
+  const actuales = meeting.assignments
+    .filter((a) => a.order < 100)
+    .map((a) => ({ slotKey: a.slotKey, order: a.order, label: a.label }));
+  const titulos = new Set(actuales.map((a) => claveDeTitulo(a.label)));
 
-  await prisma.meetingAssignment.createMany({
-    data: faltan.map((key) => {
-      const slot = juevesSlots.find((s) => s.key === key)!;
-      return {
+  let puestas = 0;
+  for (const key of SLOTS_SIEMPRE) {
+    if (actuales.some((a) => a.slotKey === key)) continue;
+    const slot = juevesSlots.find((s) => s.key === key)!;
+    if (titulos.has(claveDeTitulo(slot.label))) continue;
+
+    const destino = ordenDeInsercion(canon, actuales, key);
+    // Si ese puesto está ocupado se hace sitio: lo que estaba ahí y lo de
+    // detrás corren uno. Si está libre no se mueve nada.
+    if (actuales.some((a) => a.order === destino)) {
+      await prisma.meetingAssignment.updateMany({
+        where: { meetingId: meeting.id, order: { gte: destino, lt: 100 } },
+        data: { order: { increment: 1 } },
+      });
+      for (const a of actuales) if (a.order >= destino) a.order++;
+    }
+
+    await prisma.meetingAssignment.create({
+      data: {
         meetingId: meeting.id,
         slotKey: slot.key,
         section: slot.section,
         label: slot.label,
-        order: key === "j_oracion_inicio" ? 1 : ultimo + 1,
-        allowTwo: false,
-        equalPair: false,
+        order: destino,
+        allowTwo: slot.allowTwo && sectionAllowsSecondary(slot.section),
+        equalPair: !!slot.equalPair,
         primaryStatus: CONFIRM_STATUS.PENDIENTE,
-      };
-    }),
-    skipDuplicates: true,
-  });
-  return true;
+      },
+    });
+    actuales.push({ slotKey: slot.key, order: destino, label: slot.label });
+    titulos.add(claveDeTitulo(slot.label));
+    puestas++;
+  }
+  return puestas > 0;
 }
