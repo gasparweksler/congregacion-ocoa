@@ -161,16 +161,82 @@ function huecoDeEspacio(alto: number): number {
   return Math.max(1.1, alto * 0.12);
 }
 
+/** Los huecos entre un trozo y el siguiente, en el orden en que van. */
+function huecosDe(frags: Fragmento[]): number[] {
+  const out: number[] = [];
+  let fin: number | null = null;
+  for (const f of frags) {
+    if (fin !== null) out.push(f.x - fin);
+    fin = f.x + f.width;
+  }
+  return out;
+}
+
+/**
+ * Titulares con las LETRAS SEPARADAS (lo que en imprenta se llama tracking).
+ *
+ * Algunas guías los imprimen así, y entonces el hueco entre dos letras de la
+ * misma palabra crece hasta parecerse al de una palabra de verdad: el
+ * encabezado de la semana sale roto —"2- 8 D E N OVIEMB RE"— y deja de
+ * reconocerse.
+ *
+ * Se distingue por la FORMA de los huecos, no por el tamaño: cuando hay
+ * tracking, los de dentro de una palabra se amontonan todos juntos y los de
+ * verdad quedan muy por encima, con un salto limpio en medio y nada entre
+ * ambos. Si ese salto aparece por encima del umbral normal, el umbral se
+ * mueve a la mitad del salto.
+ *
+ * Devuelve null cuando la línea es normal, que es lo corriente.
+ */
+function umbralDeLineaEspaciada(huecos: number[], base: number): number | null {
+  const ord = huecos.filter((h) => h > 0).sort((a, b) => a - b);
+  // Con pocos trozos no hay forma que mirar: una palabra suelta o dos no
+  // dicen nada, y mejor dejar la línea como está.
+  if (ord.length < 4) return null;
+
+  // El salto se busca solo donde el lado de arriba ya es un hueco de palabra
+  // de verdad. Entre letras hay saltitos sueltos —una "A" que queda pegada a
+  // la letra de al lado— mucho más grandes que su vecino, y no significan nada.
+  let bajo = 0;
+  let alto = 0;
+  for (let i = 1; i < ord.length; i++) {
+    if (ord[i] < base * 1.5) continue;
+    if (ord[i] / ord[i - 1] > (bajo ? alto / bajo : 0)) {
+      bajo = ord[i - 1];
+      alto = ord[i];
+    }
+  }
+  if (!bajo || alto / bajo < 2.2) return null;
+  // Nunca por debajo del umbral de siempre: así este arreglo solo puede
+  // quitar espacios de más, nunca inventar uno nuevo.
+  return Math.max(Math.sqrt(bajo * alto), base);
+}
+
 /** Une los trozos de un segmento en texto, metiendo los espacios que faltan. */
 function textoDe(frags: Fragmento[]): string {
+  const alturas = frags.map((f) => f.height ?? 9).sort((a, b) => a - b);
+  const base = huecoDeEspacio(alturas[alturas.length >> 1] ?? 9);
+  const umbral = umbralDeLineaEspaciada(huecosDe(frags), base);
+  // En una línea espaciada los espacios que trae el propio PDF dentro de un
+  // trozo ("D E", "C I O N") también son tracking, no palabras: se quitan y
+  // los de verdad se vuelven a poner por la distancia. Esto solo se hace en
+  // TITULARES, que es donde se usa el tracking: en cuanto asoma una minúscula
+  // es texto corrido y la línea se deja exactamente como estaba.
+  const espaciada =
+    umbral !== null &&
+    umbral >= base * 1.4 &&
+    !/[a-záéíóúüñ]/.test(frags.map((f) => f.text).join(""));
+
   let out = "";
   let finAnterior: number | null = null;
   for (const f of frags) {
     if (finAnterior !== null) {
       const hueco = f.x - finAnterior;
-      if (hueco > huecoDeEspacio(f.height ?? 9)) out += " ";
+      if (hueco > (espaciada ? umbral! : huecoDeEspacio(f.height ?? 9))) {
+        out += " ";
+      }
     }
-    out += f.text;
+    out += espaciada ? f.text.replace(/\s+/g, "") : f.text;
     finAnterior = f.x + f.width;
   }
   // La "ı" que se quedó sin tilde es una i normal; y se normaliza para que

@@ -20,6 +20,8 @@
 //  10. Ida y vuelta: planilla generada -> la lee la carga masiva.
 //  11. Una guía que empieza en diciembre: el año llega bien a la planilla.
 //  12. Lo que llega del navegador se valida (normalizarGuia).
+//  13. Titulares con las letras separadas, y texto normal que no se toca.
+//  14. Banda de arriba espejada y páginas con material ampliado repetido.
 //
 //    npx tsx scripts/test-guia-pdf.mts
 // ============================================================================
@@ -654,6 +656,211 @@ titulo("12. Lo que llega del navegador se valida");
     p.anio === 2027 && JSON.stringify(p.meses) === "[1,2]",
     `portada con letras espaciadas: ${p.anio} meses ${JSON.stringify(p.meses)}`,
   );
+}
+
+// ---------------------------------------------------------------------------
+titulo("13. Titulares con las letras separadas (tracking)");
+{
+  // Medidas copiadas de una guía de verdad: el encabezado y la lectura van
+  // con las letras separadas, y el propio PDF entrega trozos que ya traen un
+  // espacio dentro ("D E", "C I O N") porque el hueco entre letras se parece
+  // al de una palabra. Las dos cosas están en la misma altura, separadas por
+  // el pasillo del encabezado.
+  const t = (text: string, x: number, width: number): Fragmento => ({
+    text,
+    x,
+    y: 639,
+    width,
+    height: 11,
+    font: "f0",
+    page: 2,
+  });
+  const titular = [
+    t("1", 36.8, 4.8),
+    t("6", 42.5, 6.2),
+    t("-", 50.4, 3.6),
+    t("2", 55.4, 5.5),
+    t("2", 62.1, 5.5),
+    t("D E", 72.2, 14.2),
+    t("N O", 90.7, 16.3),
+    t("VI", 107.8, 10.7),
+    t("EMB R", 119.7, 30.5),
+    t("E", 151.2, 5.9),
+    t("L", 179.4, 5.8),
+    t("A", 186.1, 7.4),
+    t("M", 194.4, 8.0),
+    t("E", 203.7, 5.8),
+    t("N", 210.6, 7.2),
+    t("T", 218.9, 6.2),
+    t("A", 225.2, 7.4),
+    t("C I O N", 233.3, 28.4),
+    t("E", 263.0, 5.8),
+    t("S", 270.0, 6.3),
+    t("1", 280.7, 4.9),
+    t(",", 287.2, 3.2),
+    t("2", 294.9, 5.7),
+  ];
+  const leidas = lineasDePdf(titular).map((l) => l.texto);
+  check(
+    leidas[0] === "16-22 DE NOVIEMBRE",
+    `el encabezado se junta bien: "${leidas[0]}"`,
+  );
+  check(
+    leidas[1] === "LAMENTACIONES 1, 2",
+    `y la lectura de al lado también: "${leidas[1]}"`,
+  );
+
+  // Y al revés: una línea de texto corrido NO se toca, aunque sus huecos
+  // tengan la misma forma. Si se tocara, "Pon el" se quedaría sin espacio.
+  const corrido: Fragmento[] = [
+    ["Pon el", 50.0, 20.0],
+    ["VIDEO", 71.2, 25.0],
+    ["Nuestras", 97.5, 18.0],
+    ["donaciones", 116.75, 22.0],
+    ["le", 142.75, 10.0],
+    ["dan", 156.85, 10.0],
+  ].map(([text, x, width]) => ({
+    text: text as string,
+    x: x as number,
+    y: 300,
+    width: width as number,
+    height: 9.5,
+    font: "f1",
+    page: 2,
+  }));
+  check(
+    lineasDePdf(corrido)[0]?.texto === "Pon el VIDEO Nuestras donaciones le dan",
+    `el texto corrido queda igual: "${lineasDePdf(corrido)[0]?.texto}"`,
+  );
+
+  // Un titular en mayúsculas con espacios normales tampoco cambia.
+  const mayus: Fragmento[] = [
+    ["DE", 50, 12],
+    ["CASA", 65.5, 28],
+    ["EN", 97, 12],
+    ["CASA", 112.5, 28],
+    ["HOY", 144.1, 20],
+  ].map(([text, x, width]) => ({
+    text: text as string,
+    x: x as number,
+    y: 200,
+    width: width as number,
+    height: 8,
+    font: "f1",
+    page: 2,
+  }));
+  check(
+    lineasDePdf(mayus)[0]?.texto === "DE CASA EN CASA HOY",
+    `las mayúsculas con espacios normales, igual: "${lineasDePdf(mayus)[0]?.texto}"`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+titulo("14. Banda de arriba espejada y páginas de material ampliado");
+{
+  // En la guía impresa, la banda de arriba cambia de lado de una página a
+  // otra: aquí el número de página queda a la izquierda y el encabezado a la
+  // derecha, así que la canción de inicio y la lectura salen ANTES del
+  // encabezado. Y al final la guía repite el encabezado de una semana en la
+  // página con el material ampliado de una de sus partes.
+  const puestas = (
+    filas: Array<[string, number, number]>,
+    page: number,
+  ): Linea[] =>
+    filas.map(([texto, x, y]) => ({
+      page,
+      col: 0,
+      y,
+      x,
+      texto,
+      alto: 9.5,
+      fuentes: ["f1"],
+    }));
+
+  const primera = semanaInventada({
+    encabezado: "2-8 DE NOVIEMBRE",
+    lectura: "JEREMÍAS 49, 50",
+    cancion1: "1",
+    cancion2: "44",
+    cancion3: "33",
+    tesoros: ["Uno (10 mins.)", "Dos (10 mins.)", "Lectura de la Biblia (4 mins.)"],
+    maestros: ["Cuatro (3 mins.)", "Cinco (5 mins.)"],
+    vida: ["Seis (15 mins.)", "Estudio bíblico (30 mins.)"],
+  });
+
+  const espejada = puestas(
+    [
+      ["3", 20, 639],
+      ["Canción 98 y oración", 61, 614],
+      ["9-15 DE NOVIEMBRE", 254, 639],
+      ["JEREMÍAS 51, 52", 390, 639],
+      ["Palabras de introducción (1 min.)", 173, 614],
+      ["TESOROS", 61, 590],
+      ["DE LA BIBLIA", 40, 580],
+      ["1. No seamos como Sedequías (10 mins.)", 40, 558],
+      ["2. Busquemos perlas escondidas (10 mins.)", 40, 389],
+      ["3. Lectura de la Biblia (4 mins.)", 40, 88],
+      ["SEAMOS", 280, 445],
+      ["MEJORES MAESTROS", 280, 435],
+      ["4. Empecemos conversaciones (3 mins.)", 258, 414],
+      ["NUESTRA", 280, 228],
+      ["VIDA CRISTIANA", 258, 217],
+      ["Canción 10", 280, 194],
+      ["5. Nuestras donaciones (15 mins.)", 258, 175],
+      ["Palabras de conclusión (3 mins.)", 40, 35],
+      ["Canción 150 y oración", 209, 35],
+    ],
+    3,
+  );
+
+  // La última página: material ampliado de una parte, con el encabezado de su
+  // semana repetido.
+  const ampliado = puestas(
+    [
+      ["9-15 DE NOVIEMBRE", 37, 639],
+      ["16", 491, 639],
+      ["7. Nuestras donaciones (15 mins.)", 57, 614],
+    ],
+    4,
+  );
+
+  const g = leerGuia([
+    ...PORTADA("NOVIEMBRE Y DICIEMBRE DE 2026"),
+    ...lineas(primera, 2),
+    ...espejada,
+    ...ampliado,
+  ]);
+
+  check(g.semanas.length === 2, `salen dos semanas, no tres (${g.semanas.length})`);
+  const b = g.semanas[1];
+  check(
+    b?.cancionInicio === "98",
+    `la canción de inicio de la página espejada se lee (${b?.cancionInicio})`,
+  );
+  check(
+    g.semanas[0]?.cancionFinal === "33",
+    `y no se la roba la semana anterior (${g.semanas[0]?.cancionFinal})`,
+  );
+  check(
+    b?.lectura === "JEREMÍAS 51, 52",
+    `la lectura también, con el número de página en medio ("${b?.lectura}")`,
+  );
+  check(
+    b?.cancionIntermedia === "10" && b?.cancionFinal === "150",
+    `las otras dos canciones siguen bien (${b?.cancionIntermedia}/${b?.cancionFinal})`,
+  );
+  // "No seamos..." lleva dentro la palabra con la que empieza el título de la
+  // sección "SEAMOS MEJORES MAESTROS": antes se perdía la parte entera.
+  check(
+    b?.partes[0]?.titulo.startsWith("No seamos como Sedequías") &&
+      b?.partes[0]?.seccion === "TESOROS",
+    `la parte 1 no se confunde con un título de sección ("${b?.partes[0]?.titulo}" en ${b?.partes[0]?.seccion})`,
+  );
+  check(
+    b?.partes.length === 5,
+    `la semana trae sus 5 partes (${b?.partes.length})`,
+  );
+  check(g.avisos.length === 0, `sin avisos: ${JSON.stringify(g.avisos)}`);
 }
 
 console.log(fallos === 0 ? "\nTodo correcto." : `\n${fallos} comprobación(es) fallaron.`);

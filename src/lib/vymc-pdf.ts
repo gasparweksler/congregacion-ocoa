@@ -357,6 +357,52 @@ function etiquetaDe(
     : `${dia1} de ${NOMBRE_MES[mes1]} a ${dia2} de ${NOMBRE_MES[mes2]}`;
 }
 
+/** En qué línea están la lectura de la Biblia y la canción de inicio. */
+type Banda = { lectura: number | null; cancion: number | null };
+
+/**
+ * Busca en la BANDA DE ARRIBA de la página la lectura de la Biblia (a la misma
+ * altura que el encabezado de la semana) y la canción de inicio (justo
+ * debajo), y devuelve en qué línea está cada una.
+ *
+ * Hace falta porque esa banda va ESPEJADA de una página a otra: en unas el
+ * número de página queda a la izquierda y el encabezado a la derecha, y en
+ * otras al contrario. Como las líneas se entregan por columnas, esas dos
+ * líneas pueden salir ANTES del encabezado, así que se buscan por posición y
+ * no por orden de lectura.
+ */
+function bandaDeLaSemana(lineas: Linea[], i: number): Banda {
+  const cab = lineas[i];
+  let arriba = -Infinity;
+  for (const l of lineas) if (l.page === cab.page && l.y > arriba) arriba = l.y;
+  // Si el encabezado no está arriba de la página, no hay banda que mirar.
+  if (cab.y < arriba - 2.5) return { lectura: null, cancion: null };
+
+  const out: Banda = { lectura: null, cancion: null };
+  for (let j = 0; j < lineas.length; j++) {
+    const l = lineas[j];
+    if (j === i || l.page !== cab.page) continue;
+    if (
+      out.lectura === null &&
+      Math.abs(l.y - cab.y) <= 2.5 &&
+      !esEstructural(l.texto) &&
+      // Un número solo es el número de página, no la lectura.
+      !/^\d{1,3}$/.test(l.texto)
+    ) {
+      out.lectura = j;
+    }
+    if (
+      out.cancion === null &&
+      l.y < cab.y &&
+      l.y > cab.y - 32 &&
+      RE_CANCION.test(l.texto)
+    ) {
+      out.cancion = j;
+    }
+  }
+  return out;
+}
+
 export function leerGuia(lineas: Linea[]): GuiaLeida {
   const portada = portadaDe(lineas);
   const avisos: string[] = [];
@@ -364,7 +410,25 @@ export function leerGuia(lineas: Linea[]): GuiaLeida {
   let cur: EnCurso | null = null;
   let orden = 0;
 
+  // Primera pasada: la banda de arriba de cada página que empieza una semana.
+  // Va aparte porque, cuando la banda está espejada, la lectura de la Biblia y
+  // la canción de inicio salen antes de su encabezado.
+  const bandas = new Map<number, Banda>();
+  const apartadas = new Set<number>();
   for (let i = 0; i < lineas.length; i++) {
+    if (!RE_SEMANA.test(lineas[i].texto)) continue;
+    const b = bandaDeLaSemana(lineas, i);
+    bandas.set(i, b);
+    if (b.lectura !== null) apartadas.add(b.lectura);
+    if (b.cancion !== null) apartadas.add(b.cancion);
+  }
+
+  for (let i = 0; i < lineas.length; i++) {
+    // Lo ya apartado como banda de una semana (la lectura de la Biblia o la
+    // canción de inicio) no se vuelve a mirar: en las páginas espejadas sale
+    // antes de su encabezado y, si no, la canción se le colaría a la semana
+    // anterior.
+    if (apartadas.has(i)) continue;
     const linea = lineas[i];
     const texto = linea.texto;
     orden++;
@@ -380,28 +444,31 @@ export function leerGuia(lineas: Linea[]): GuiaLeida {
         const anio1 = sem[3]
           ? Number(sem[3])
           : anioDeLaSemana(mes1, portada);
-        // La lectura va en la misma línea o justo al lado (misma altura).
+        const inicioISO = fechaISO(anio1, mes1, dia1);
+        // Al final, la guía trae páginas con el material ampliado de alguna
+        // parte, y cada una repite el encabezado de SU semana. Eso no es una
+        // semana nueva: se deja de lado para no duplicarla (la de verdad ya
+        // quedó leída, con esa parte incluida).
+        if (semanas.some((s) => s.inicioISO === inicioISO)) {
+          cur = null;
+          continue;
+        }
+        // La lectura va en la misma línea del encabezado o al lado, en la
+        // banda de arriba de la página; la canción de inicio, justo debajo.
+        const banda = bandas.get(i) ?? { lectura: null, cancion: null };
         let lectura = (sem[7] ?? "").trim();
-        if (!lectura) {
-          const alLado = lineas[i + 1];
-          if (
-            alLado &&
-            alLado.page === linea.page &&
-            Math.abs(alLado.y - linea.y) <= 2.5 &&
-            !esEstructural(alLado.texto) &&
-            // Un número solo es el número de página, no la lectura.
-            !/^\d{1,3}$/.test(alLado.texto)
-          ) {
-            lectura = alLado.texto.trim();
-            i++; // ya consumida
-          }
+        if (!lectura && banda.lectura !== null) {
+          lectura = lineas[banda.lectura].texto.trim();
         }
         cur = {
-          inicioISO: fechaISO(anio1, mes1, dia1),
+          inicioISO,
           etiqueta: etiquetaDe(dia1, mes1, dia2, mes2),
           encabezado: texto.replace(/\s+/g, " ").trim(),
           lectura,
-          cancionInicio: "",
+          cancionInicio:
+            banda.cancion !== null
+              ? (lineas[banda.cancion].texto.match(RE_CANCION)?.[1] ?? "")
+              : "",
           cancionIntermedia: "",
           cancionFinal: "",
           partes: [],
@@ -419,7 +486,10 @@ export function leerGuia(lineas: Linea[]): GuiaLeida {
     if (!cur) continue; // portada, índice, lo que sea: todavía no hay semana
 
     // --- ¿Título de sección? ------------------------------------------------
-    const sec = seccionDe(texto);
+    // Las partes numeradas se descartan antes: un título como "1. No seamos
+    // como Sedequías" lleva dentro la palabra con la que empieza el título de
+    // otra sección, y si no se perdería la parte entera.
+    const sec = RE_PARTE.test(texto) ? null : seccionDe(texto);
     if (sec) {
       if (cur.seccionActual !== sec) {
         cur.seccionActual = sec;
