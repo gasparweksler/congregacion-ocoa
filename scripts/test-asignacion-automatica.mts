@@ -13,6 +13,7 @@
 //   9. Quien conduce la Atalaya no recibe nada en el fin de semana.
 //  10. Turnos espaciados: a nadie le tocan dos reuniones seguidas si hay con
 //      quién turnarse, ni siquiera al cambiar de mes.
+//  11. Entrada y Auditorio se reparten cada una con su propia lista.
 //
 //  No toca la base de datos.
 //    npx tsx scripts/test-asignacion-automatica.mts
@@ -33,11 +34,14 @@ const check = (ok: boolean, msg: string) => {
 
 const FECHAS = ["2026-11-05", "2026-11-12", "2026-11-19", "2026-11-26"];
 
+/** Entrada y auditorio son dos listas: estos hermanos están en las dos. */
+const ACOM = ["ACOM_ENTRADA", "ACOM_AUDITORIO"];
+
 /** Las 6 casillas de publicador de una fecha. */
 function posiciones(fechas: string[]): Position[] {
   const slots: [string, string, string][] = [
-    ["r_acom_entrada", "Acomodador de Entrada", "ACOMODADORES"],
-    ["r_acom_auditorio", "Acomodador de Auditorio", "ACOMODADORES"],
+    ["r_acom_entrada", "Acomodador de Entrada", "ACOM_ENTRADA"],
+    ["r_acom_auditorio", "Acomodador de Auditorio", "ACOM_AUDITORIO"],
     ["r_microfono", "Pasa Micrófono 1", "MICROFONO"],
     ["r_microfono_2", "Pasa Micrófono 2", "MICROFONO"],
     ["r_acom_plataforma", "Acomodador de Plataforma", "PLATAFORMA"],
@@ -88,7 +92,7 @@ function hermano(
 console.log("1. Caso normal: gente de sobra");
 {
   const cands = [
-    ...["Ana", "Beto", "Caro", "Dani", "Eva", "Fito"].map((n) => hermano(n, ["ACOMODADORES"])),
+    ...["Ana", "Beto", "Caro", "Dani", "Eva", "Fito"].map((n) => hermano(n, ACOM)),
     ...["Gabi", "Hugo", "Iván", "Juli"].map((n) => hermano(n, ["MICROFONO"])),
     ...["Keti", "Luis"].map((n) => hermano(n, ["PLATAFORMA"])),
     ...["Mara", "Nico"].map((n) => hermano(n, ["AUDIO"])),
@@ -109,7 +113,7 @@ console.log("\n2. Nadie dos veces en la misma reunión");
 {
   // Solo dos acomodadores para dos casillas: uno en cada una, nunca repetido.
   const cands = [
-    ...["Ana", "Beto"].map((n) => hermano(n, ["ACOMODADORES"])),
+    ...["Ana", "Beto"].map((n) => hermano(n, ACOM)),
     ...["Gabi", "Hugo"].map((n) => hermano(n, ["MICROFONO"])),
     hermano("Keti", ["PLATAFORMA"]),
     hermano("Mara", ["AUDIO"]),
@@ -130,7 +134,7 @@ console.log("\n3. Conflicto con una parte de la reunión");
   // Un solo hermano de audio, y justo tiene una parte esa semana.
   const partes = { "2026-11-05": { Mara: "3. Lectura de la Biblia (4 mins.)" } };
   const cands = [
-    ...["Ana", "Beto"].map((n) => hermano(n, ["ACOMODADORES"])),
+    ...["Ana", "Beto"].map((n) => hermano(n, ACOM)),
     ...["Gabi", "Hugo"].map((n) => hermano(n, ["MICROFONO"])),
     hermano("Keti", ["PLATAFORMA"]),
     hermano("Mara", ["AUDIO"]),
@@ -166,7 +170,7 @@ console.log("\n3. Conflicto con una parte de la reunión");
 console.log("\n4. Una categoría sin hermanos registrados");
 {
   const cands = [
-    ...["Ana", "Beto"].map((n) => hermano(n, ["ACOMODADORES"])),
+    ...["Ana", "Beto"].map((n) => hermano(n, ACOM)),
     hermano("Gabi", ["MICROFONO"]),
   ];
   const r = autoAssign(posiciones(["2026-11-05"]), reuniones(["2026-11-05"]), cands, makeRandom(5));
@@ -197,7 +201,7 @@ console.log("\n4. Una categoría sin hermanos registrados");
 // --- 5. Disponibilidad escasa ---------------------------------------------
 console.log("\n5. Disponibilidad escasa: se cubre lo posible");
 {
-  const cands = [hermano("Ana", ["ACOMODADORES", "MICROFONO", "AUDIO", "VIDEO", "PLATAFORMA"])];
+  const cands = [hermano("Ana", [...ACOM, "MICROFONO", "AUDIO", "VIDEO", "PLATAFORMA"])];
   const r = autoAssign(posiciones(FECHAS), reuniones(FECHAS), cands, makeRandom(9));
   check(r.proposals.length === FECHAS.length, `una casilla por reunión (${r.proposals.length})`);
   check(
@@ -211,9 +215,9 @@ console.log("\n5. Disponibilidad escasa: se cubre lo posible");
 console.log("\n6. Un hermano en varias categorías");
 {
   const cands = [
-    hermano("Ana", ["ACOMODADORES", "AUDIO"]),
-    hermano("Beto", ["ACOMODADORES"]),
-    hermano("Caro", ["ACOMODADORES"]),
+    hermano("Ana", [...ACOM, "AUDIO"]),
+    hermano("Beto", ACOM),
+    hermano("Caro", ACOM),
     hermano("Nico", ["AUDIO"]),
     ...["Gabi", "Hugo"].map((n) => hermano(n, ["MICROFONO"])),
     hermano("Keti", ["PLATAFORMA"]),
@@ -237,7 +241,7 @@ console.log("\n7. Se tiene en cuenta lo que ya tenían");
   const cands = [
     hermano("Ana", ["AUDIO"], 4), // ya lleva 4
     hermano("Nico", ["AUDIO"], 0), // no lleva ninguna
-    ...["Beto", "Caro"].map((n) => hermano(n, ["ACOMODADORES"])),
+    ...["Beto", "Caro"].map((n) => hermano(n, ACOM)),
     ...["Gabi", "Hugo"].map((n) => hermano(n, ["MICROFONO"])),
     hermano("Keti", ["PLATAFORMA"]),
     hermano("Olga", ["VIDEO"]),
@@ -253,7 +257,7 @@ console.log("\n7. Se tiene en cuenta lo que ya tenían");
 console.log("\n8. Varía entre repartos, pero es reproducible");
 {
   const cands = [
-    ...["Ana", "Beto", "Caro", "Dani"].map((n) => hermano(n, ["ACOMODADORES"])),
+    ...["Ana", "Beto", "Caro", "Dani"].map((n) => hermano(n, ACOM)),
     ...["Gabi", "Hugo", "Iván"].map((n) => hermano(n, ["MICROFONO"])),
     ...["Keti", "Luis"].map((n) => hermano(n, ["PLATAFORMA"])),
     ...["Mara", "Nico"].map((n) => hermano(n, ["AUDIO"])),
@@ -398,6 +402,65 @@ console.log("\n10. A nadie le tocan dos reuniones seguidas");
       "con un solo hermano disponible repite, en vez de dejar el puesto vacío",
     );
   }
+}
+
+// --- 11. Entrada y auditorio, cada una con su lista -----------------------
+console.log("\n11. Entrada y Auditorio son dos listas distintas");
+{
+  const fechas = ["2026-11-05", "2026-11-12"];
+  const acom: Position[] = fechas.flatMap((dateISO) => [
+    {
+      dateISO,
+      day: "JUEVES" as const,
+      slotKey: "r_acom_entrada",
+      slotLabel: "Acomodador de Entrada",
+      category: "ACOM_ENTRADA",
+    },
+    {
+      dateISO,
+      day: "JUEVES" as const,
+      slotKey: "r_acom_auditorio",
+      slotLabel: "Acomodador de Auditorio",
+      category: "ACOM_AUDITORIO",
+    },
+  ]);
+  const r = autoAssign(
+    acom,
+    reuniones(fechas),
+    [hermano("Ana", ["ACOM_ENTRADA"]), hermano("Beto", ["ACOM_AUDITORIO"])],
+    makeRandom(2),
+  );
+  check(
+    r.proposals.filter((p) => p.slotKey === "r_acom_entrada").every((p) => p.name === "Ana"),
+    "en la entrada solo sale quien está apuntado en la entrada",
+  );
+  check(
+    r.proposals.filter((p) => p.slotKey === "r_acom_auditorio").every((p) => p.name === "Beto"),
+    "y en el auditorio solo quien está apuntado en el auditorio",
+  );
+
+  // Sin nadie en la lista del auditorio, esa casilla queda sin cubrir; la de
+  // entrada se reparte igual.
+  const r2 = autoAssign(
+    acom,
+    reuniones(fechas),
+    [hermano("Ana", ["ACOM_ENTRADA"])],
+    makeRandom(2),
+  );
+  check(
+    r2.proposals.length === 2 &&
+      r2.proposals.every((p) => p.slotKey === "r_acom_entrada"),
+    `sin nadie en el auditorio, la entrada se cubre igual (${r2.proposals.length})`,
+  );
+  check(
+    r2.uncovered.length === 2 &&
+      r2.uncovered.every(
+        (u) =>
+          u.slotKey === "r_acom_auditorio" &&
+          u.reason.includes("No hay ningún hermano registrado"),
+      ),
+    "y el auditorio queda sin cubrir, diciendo que no hay nadie apuntado",
+  );
 }
 console.log(fallos === 0 ? "\nTodo correcto." : `\n${fallos} comprobación(es) fallaron.`);
 process.exit(fallos === 0 ? 0 : 1);

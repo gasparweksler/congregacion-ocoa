@@ -404,10 +404,18 @@ export type RespCategory = {
 };
 
 export const RESP_CATEGORIES: RespCategory[] = [
+  // La entrada y el auditorio son dos listas distintas: no todos los que
+  // reciben en la puerta acomodan dentro, y al repartir cada casilla sale de
+  // su propia lista. Antes había una sola, "ACOMODADORES", para las dos.
   {
-    key: "ACOMODADORES",
-    label: "Acomodadores",
-    slots: ["r_acom_entrada", "r_acom_auditorio"],
+    key: "ACOM_ENTRADA",
+    label: "Acomodador de Entrada",
+    slots: ["r_acom_entrada"],
+  },
+  {
+    key: "ACOM_AUDITORIO",
+    label: "Acomodador de Auditorio",
+    slots: ["r_acom_auditorio"],
   },
   { key: "MICROFONO", label: "Pasa Micrófono", slots: ["r_microfono", "r_microfono_2"] },
   { key: "PLATAFORMA", label: "Acomodador de Plataforma", slots: ["r_acom_plataforma"] },

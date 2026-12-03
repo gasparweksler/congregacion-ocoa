@@ -315,6 +315,9 @@ export function RespVolunteers({
   // Con "el mismo hermano hace Audio y Video" no hay casilla de Video que
   // repartir: su lista queda en gris, sin borrarse.
   const videoApagado = ajustes.audioAlsoVideo;
+  // Igual con "un solo hermano como acomodador de entrada y de auditorio": la
+  // lista de Auditorio queda en gris, sin borrarse.
+  const auditorioApagado = ajustes.ushersMerged;
   // Qué categorías de reparto están todavía sin nadie. La Atalaya no cuenta:
   // es opcional, no un puesto que haya que cubrir.
   const sinNadie = categories
@@ -323,6 +326,8 @@ export function RespVolunteers({
       const propios = byCategory[c.key]?.length ?? 0;
       // Video, cuando lo hace el hermano de Audio, no es un puesto que cubrir.
       if (c.key === "VIDEO" && videoApagado) return false;
+      // Ni el Auditorio cuando lo cubre el acomodador de entrada.
+      if (c.key === "ACOM_AUDITORIO" && auditorioApagado) return false;
       // Video con el interruptor puesto se nutre de Audio.
       if (c.key === "VIDEO" && videoSameAsAudio) {
         return (byCategory.AUDIO?.length ?? 0) === 0;
@@ -383,7 +388,9 @@ export function RespVolunteers({
                 apagada={
                   esVideo && videoApagado
                     ? "Esta responsabilidad no se reparte: la hace el hermano de Audio."
-                    : undefined
+                    : c.key === "ACOM_AUDITORIO" && auditorioApagado
+                      ? "Esta responsabilidad no se reparte: la hace el acomodador de entrada."
+                      : undefined
                 }
                 extra={
                   esVideo && !videoApagado ? (
@@ -392,7 +399,7 @@ export function RespVolunteers({
                     <AudioHaceVideo activo={ajustes.audioAlsoVideo} />
                   ) : c.key === "MICROFONO" ? (
                     <Micros valor={ajustes.micCount} />
-                  ) : c.key === "ACOMODADORES" ? (
+                  ) : c.key === "ACOM_ENTRADA" ? (
                     <AcomodadorUnico activo={ajustes.ushersMerged} />
                   ) : undefined
                 }
@@ -401,8 +408,8 @@ export function RespVolunteers({
                     ? "No recibirá ninguna responsabilidad en la reunión de fin de semana."
                     : c.key === "MICROFONO" && ajustes.micCount === 1
                       ? "Se reparte una sola casilla por reunión."
-                      : c.key === "ACOMODADORES" && ajustes.ushersMerged
-                        ? "Se reparte una sola casilla por reunión: el mismo hermano cubre la entrada y el auditorio."
+                      : c.key === "ACOM_ENTRADA" && ajustes.ushersMerged
+                        ? "El mismo hermano cubre la entrada y el auditorio."
                         : undefined
                 }
               />

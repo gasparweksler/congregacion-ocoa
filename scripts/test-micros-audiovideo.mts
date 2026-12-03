@@ -196,7 +196,7 @@ for (let i = 1; i <= 24; i++) {
   candidatos.push({
     publisherId: `p${i}`,
     name: `Hermano ${i}`,
-    categories: ["ACOMODADORES", "MICROFONO", "PLATAFORMA", "AUDIO", "VIDEO"],
+    categories: ["ACOM_ENTRADA", "ACOM_AUDITORIO", "MICROFONO", "PLATAFORMA", "AUDIO", "VIDEO"],
     loadBefore: 0,
   });
 }

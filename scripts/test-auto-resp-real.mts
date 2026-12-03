@@ -83,7 +83,9 @@ try {
     // Y uno conduce la Atalaya: debe quedar libre el fin de semana. Se elige a
     // alguien que SÍ está en una categoría de reparto, para que la exclusión
     // tenga efecto observable.
-    const atalaya = apuntados.find((a) => a.category === "ACOMODADORES")!;
+    // Se elige de "Pasa Micrófono", la categoría con más casillas por reunión:
+    // así, si no fuera por la exclusión, le tocaría seguro algún fin de semana.
+    const atalaya = apuntados.find((a) => a.category === "MICROFONO")!;
     apuntados.push({ category: "ATALAYA", publisherId: atalaya.publisherId, name: atalaya.name });
 
     await tx.responsibilityVolunteer.createMany({
