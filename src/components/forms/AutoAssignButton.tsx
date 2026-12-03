@@ -108,6 +108,9 @@ export function AutoAssignButton({
   };
 
   const conflictos = preview?.proposals.filter((p) => p.conflict) ?? [];
+  // Las que hubo que repetir por falta de hermanos: más de dos veces la misma
+  // responsabilidad en el mes, o dos reuniones seguidas.
+  const forzadas = preview?.proposals.filter((p) => p.forzada) ?? [];
 
   // Propuestas agrupadas por fecha, para que se lea como la pantalla.
   const porFecha = new Map<string, AutoAssignPreview["proposals"]>();
@@ -200,6 +203,27 @@ export function AutoAssignButton({
             </Alert>
           ) : null}
 
+          {forzadas.length > 0 ? (
+            <Alert tone="warning">
+              <strong>
+                {forzadas.length} responsabilidad(es) repiten a un hermano más de
+                lo normal: no quedaba nadie más disponible.
+              </strong>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5">
+                {forzadas.map((p, i) => (
+                  <li key={i}>
+                    <strong>{p.name}</strong> — {fechaCorta(p.dateISO)}:{" "}
+                    {p.forzada === "tope"
+                      ? `sería más de dos veces «${p.slotLabel}» este mes.`
+                      : `tendría «${p.slotLabel}» en dos reuniones seguidas.`}
+                  </li>
+                ))}
+              </ul>
+              Apunta a más hermanos en esa responsabilidad, o cámbialo a mano en
+              el programa de abajo.
+            </Alert>
+          ) : null}
+
           {preview.uncovered.length > 0 ? (
             <Alert tone="error">
               <strong>Puestos que quedarían sin cubrir:</strong>
@@ -232,6 +256,11 @@ export function AutoAssignButton({
                             {p.conflict ? (
                               <span className="text-xs font-medium text-amber-600">
                                 (conflicto)
+                              </span>
+                            ) : null}
+                            {p.forzada ? (
+                              <span className="text-xs font-medium text-amber-600">
+                                (repite)
                               </span>
                             ) : null}
                           </li>

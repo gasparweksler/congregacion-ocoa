@@ -7,11 +7,11 @@
 //  distintos en la puerta y dentro del salón.
 //
 //  Qué hace, por congregación:
-//   1. Copia a cada hermano de la lista vieja a LAS DOS listas nuevas. Así
-//      nadie desaparece y el reparto sigue saliendo igual que hasta ahora,
-//      hasta que se quite a quien no corresponda en cada una.
-//   2. Solo entonces borra la fila vieja, y únicamente si ese hermano quedó
-//      copiado en las dos. Si algo fallara, no se pierde nada.
+//   1. Copia la lista vieja a la nueva que esté VACÍA, para no perder a nadie.
+//      La que ya tenga hermanos no se toca: si se rehízo a mano, volver a
+//      copiar devolvería a quien se quitó a propósito.
+//   2. Retira la lista vieja solo cuando las dos nuevas tienen a alguien. Si
+//      algo quedara a medias, no se borra nada.
 //
 //  Se puede ejecutar las veces que haga falta: la segunda no cambia nada.
 //    npm run db:acomodadores-separados
@@ -29,78 +29,69 @@ const congregaciones = await prisma.congregation.findMany({
 });
 
 let copiadas = 0;
-let borradas = 0;
+let retiradas = 0;
 
 for (const cong of congregaciones) {
-  const viejas = await prisma.responsibilityVolunteer.findMany({
-    where: { congregationId: cong.id, category: VIEJA },
-    select: { publisherId: true, publisher: { select: { fullName: true } } },
+  const filas = await prisma.responsibilityVolunteer.findMany({
+    where: { congregationId: cong.id, category: { in: [VIEJA, ...NUEVAS] } },
+    select: { category: true, publisherId: true },
   });
-  if (viejas.length === 0) {
-    console.log(`${cong.name.padEnd(26)} sin lista vieja que separar`);
+  const viejas = filas.filter((f) => f.category === VIEJA);
+  const cuantos = (cat: string) => filas.filter((f) => f.category === cat).length;
+
+  if (viejas.length === 0 && NUEVAS.every((c) => cuantos(c) === 0)) {
+    console.log(`${cong.name.padEnd(26)} sin acomodadores apuntados`);
     continue;
   }
 
-  const res = await prisma.responsibilityVolunteer.createMany({
-    data: NUEVAS.flatMap((category) =>
-      viejas.map((v) => ({
-        congregationId: cong.id,
-        category,
-        publisherId: v.publisherId,
-      })),
-    ),
-    skipDuplicates: true,
-  });
-  copiadas += res.count;
-
-  // Quiénes quedaron ya en las dos listas nuevas: solo esos se borran de la
-  // vieja.
-  const ahora = await prisma.responsibilityVolunteer.findMany({
-    where: { congregationId: cong.id, category: { in: NUEVAS } },
-    select: { category: true, publisherId: true },
-  });
-  const enAmbas = new Set(
-    viejas
-      .map((v) => v.publisherId)
-      .filter((id) =>
-        NUEVAS.every((cat) =>
-          ahora.some((a) => a.category === cat && a.publisherId === id),
-        ),
+  // 1. Copiar la lista vieja a la nueva que esté vacía.
+  const aLlenar = NUEVAS.filter((cat) => cuantos(cat) === 0);
+  if (aLlenar.length > 0 && viejas.length > 0) {
+    const res = await prisma.responsibilityVolunteer.createMany({
+      data: aLlenar.flatMap((category) =>
+        viejas.map((v) => ({
+          congregationId: cong.id,
+          category,
+          publisherId: v.publisherId,
+        })),
       ),
-  );
-  const faltan = viejas.filter((v) => !enAmbas.has(v.publisherId));
-
-  const del = await prisma.responsibilityVolunteer.deleteMany({
-    where: {
-      congregationId: cong.id,
-      category: VIEJA,
-      publisherId: { in: [...enAmbas] },
-    },
-  });
-  borradas += del.count;
-
-  console.log(
-    `${cong.name.padEnd(26)} ${viejas.length} hermano(s) → entrada y auditorio` +
-      ` · ${res.count} fila(s) nuevas · ${del.count} fila(s) viejas retiradas`,
-  );
-  for (const v of faltan) {
-    console.log(`   ⚠ ${v.publisher.fullName}: no quedó en las dos listas, su fila vieja se conserva`);
+      skipDuplicates: true,
+    });
+    copiadas += res.count;
   }
+
+  // 2. Retirar la vieja, ya con las dos nuevas en pie.
+  const ahora = await prisma.responsibilityVolunteer.groupBy({
+    by: ["category"],
+    where: { congregationId: cong.id, category: { in: NUEVAS } },
+    _count: { _all: true },
+  });
+  const listas = NUEVAS.every(
+    (cat) => (ahora.find((a) => a.category === cat)?._count._all ?? 0) > 0,
+  );
+  let quitadas = 0;
+  if (listas && viejas.length > 0) {
+    const del = await prisma.responsibilityVolunteer.deleteMany({
+      where: { congregationId: cong.id, category: VIEJA },
+    });
+    quitadas = del.count;
+    retiradas += del.count;
+  }
+
+  const resumen = NUEVAS.map(
+    (cat) => `${cat === "ACOM_ENTRADA" ? "entrada" : "auditorio"} ${ahora.find((a) => a.category === cat)?._count._all ?? 0}`,
+  ).join(" · ");
+  console.log(
+    `${cong.name.padEnd(26)} ${resumen}` +
+      (aLlenar.length > 0 && viejas.length > 0 ? `  (copiada la lista vieja)` : "") +
+      (quitadas > 0 ? `  (retiradas ${quitadas} fila(s) viejas)` : "") +
+      (!listas ? `  ⚠ alguna lista quedó vacía: la vieja se conserva` : ""),
+  );
 }
 
-// --- Cómo quedó ------------------------------------------------------------
-const quedan = await prisma.responsibilityVolunteer.count({
-  where: { category: VIEJA },
-});
-const porCategoria = await prisma.responsibilityVolunteer.groupBy({
-  by: ["category"],
-  _count: { _all: true },
-});
-
-console.log(`\nCopiadas ${copiadas} · retiradas ${borradas} · quedan ${quedan} fila(s) con la categoría vieja`);
-console.log("Disponibles por categoría:");
-for (const c of porCategoria.sort((a, b) => a.category.localeCompare(b.category))) {
-  console.log(`  ${c.category.padEnd(16)} ${c._count._all}`);
-}
+const quedan = await prisma.responsibilityVolunteer.count({ where: { category: VIEJA } });
+console.log(
+  `\nCopiadas ${copiadas} · retiradas ${retiradas} · quedan ${quedan} fila(s) con la categoría vieja`,
+);
 
 await prisma.$disconnect();

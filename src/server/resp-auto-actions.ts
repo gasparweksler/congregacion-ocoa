@@ -167,14 +167,22 @@ export async function proposeAutoAssignAction(
     const partNames: string[] = [];
     const respNames: string[] = [];
     const partLabelByName: Record<string, string> = {};
+    // Qué responsabilidad lleva ya cada uno aquí: el tope de "dos veces la
+    // misma al mes" cuenta también lo que se puso a mano.
+    const respCategoryByName: Record<string, string[]> = {};
 
     for (const a of reunion?.assignments ?? []) {
       const esResp = SLOTS_PUBLICADOR.some((r) => r.key === a.slotKey) || a.slotKey === "r_limpieza";
+      const catDe = categoryOfSlot(a.slotKey);
       for (const n of [a.primaryName, a.secondaryName]) {
         if (!n?.trim()) continue;
         if (esResp) {
           respNames.push(n);
           cargaPrevia.set(normalizeName(n), (cargaPrevia.get(normalizeName(n)) ?? 0) + 1);
+          if (catDe) {
+            const k = normalizeName(n);
+            (respCategoryByName[k] ??= []).push(catDe.key);
+          }
         } else {
           partNames.push(n);
           // La primera parte basta para explicar el choque.
@@ -190,6 +198,7 @@ export async function proposeAutoAssignAction(
       partNames,
       respNames,
       partLabelByName,
+      respCategoryByName,
     });
 
     // Solo las casillas VACÍAS entran en el reparto, y solo las que la
@@ -222,11 +231,22 @@ export async function proposeAutoAssignAction(
     const d = m.date;
     const dateISO = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     if (yaPuestas.has(dateISO)) continue;
-    const respNames = m.assignments
-      .filter((a) => SLOTS_PUBLICADOR.some((r) => r.key === a.slotKey))
+    const suyas = m.assignments.filter((a) =>
+      SLOTS_PUBLICADOR.some((r) => r.key === a.slotKey),
+    );
+    const respNames = suyas
       .flatMap((a) => [a.primaryName, a.secondaryName])
       .filter((n): n is string => !!n?.trim());
     if (respNames.length === 0) continue;
+    const respCategoryByName: Record<string, string[]> = {};
+    for (const a of suyas) {
+      const catDe = categoryOfSlot(a.slotKey);
+      if (!catDe) continue;
+      for (const n of [a.primaryName, a.secondaryName]) {
+        if (!n?.trim()) continue;
+        (respCategoryByName[normalizeName(n)] ??= []).push(catDe.key);
+      }
+    }
     yaPuestas.add(dateISO);
     contexts.push({
       dateISO,
@@ -234,6 +254,9 @@ export async function proposeAutoAssignAction(
       partNames: [],
       respNames,
       partLabelByName: {},
+      respCategoryByName,
+      // No es de este mes: cuenta para no repetir seguido, no para el tope.
+      fueraDelMes: true,
     });
   }
 

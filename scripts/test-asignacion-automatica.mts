@@ -14,6 +14,8 @@
 //  10. Turnos espaciados: a nadie le tocan dos reuniones seguidas si hay con
 //      quién turnarse, ni siquiera al cambiar de mes.
 //  11. Entrada y Auditorio se reparten cada una con su propia lista.
+//  12. La misma responsabilidad: dos veces al mes como mucho, y nunca en dos
+//      reuniones seguidas.
 //
 //  No toca la base de datos.
 //    npx tsx scripts/test-asignacion-automatica.mts
@@ -241,6 +243,8 @@ console.log("\n7. Se tiene en cuenta lo que ya tenían");
   const cands = [
     hermano("Ana", ["AUDIO"], 4), // ya lleva 4
     hermano("Nico", ["AUDIO"], 0), // no lleva ninguna
+    // Un tercero, porque nadie puede llevarse las 4 de Audio: el tope son dos.
+    hermano("Mara", ["AUDIO"], 0),
     ...["Beto", "Caro"].map((n) => hermano(n, ACOM)),
     ...["Gabi", "Hugo"].map((n) => hermano(n, ["MICROFONO"])),
     hermano("Keti", ["PLATAFORMA"]),
@@ -249,8 +253,9 @@ console.log("\n7. Se tiene en cuenta lo que ya tenían");
   const r = autoAssign(posiciones(FECHAS), reuniones(FECHAS), cands, makeRandom(13));
   const deAna = r.proposals.filter((p) => p.name === "Ana").length;
   const deNico = r.proposals.filter((p) => p.name === "Nico").length;
-  console.log(`  audio -> Ana ${deAna} · Nico ${deNico} (Ana ya llevaba 4)`);
-  check(deNico > deAna, "se empieza por quien menos lleva");
+  const deMara = r.proposals.filter((p) => p.name === "Mara").length;
+  console.log(`  audio -> Ana ${deAna} · Nico ${deNico} · Mara ${deMara} (Ana ya llevaba 4)`);
+  check(deNico > deAna && deMara > deAna, "se empieza por quien menos lleva");
 }
 
 // --- 8. Aleatoriedad reproducible -----------------------------------------
@@ -461,6 +466,93 @@ console.log("\n11. Entrada y Auditorio son dos listas distintas");
       ),
     "y el auditorio queda sin cubrir, diciendo que no hay nadie apuntado",
   );
+}
+
+// --- 12. La misma responsabilidad: dos veces al mes y nunca seguida -------
+console.log("\n12. Dos veces al mes la misma responsabilidad, y no seguidas");
+{
+  const MES = [
+    "2027-01-07", "2027-01-09", "2027-01-14", "2027-01-16", "2027-01-21",
+    "2027-01-23", "2027-01-28", "2027-01-30",
+  ];
+  const audio = (fechas: string[]): Position[] =>
+    fechas.map((dateISO) => ({
+      dateISO,
+      day: "JUEVES" as const,
+      slotKey: "r_audio",
+      slotLabel: "Audio",
+      category: "AUDIO",
+    }));
+  const cinco = ["Ana", "Beto", "Caro", "Dani", "Eva"].map((n) => hermano(n, ["AUDIO"]));
+
+  let pasados = 0;
+  let seguidos = 0;
+  let marcadas = 0;
+  for (let semilla = 1; semilla <= 20; semilla++) {
+    const r = autoAssign(audio(MES), reuniones(MES), cinco, makeRandom(semilla));
+    marcadas += r.proposals.filter((p) => p.forzada).length;
+    for (const c of cinco) {
+      const suyas = r.proposals.filter((p) => p.name === c.name);
+      if (suyas.length > 2) pasados++;
+      const idxs = suyas.map((p) => MES.indexOf(p.dateISO)).sort((a, b) => a - b);
+      for (let i = 1; i < idxs.length; i++) if (idxs[i] - idxs[i - 1] === 1) seguidos++;
+    }
+  }
+  check(pasados === 0, `en 20 repartos nadie pasa de dos veces Audio (${pasados})`);
+  check(seguidos === 0, `ni le toca Audio en dos reuniones seguidas (${seguidos})`);
+  check(marcadas === 0, `y no hizo falta saltarse la regla (${marcadas})`);
+
+  // Lo que ya estaba puesto a mano cuenta para el tope.
+  {
+    const fechas = ["2027-01-07", "2027-01-09", "2027-01-14"];
+    const ctx = reuniones(fechas);
+    ctx[0].respCategoryByName = { ana: ["AUDIO"] };
+    ctx[1].respCategoryByName = { ana: ["AUDIO"] };
+    // Los dos llevan la misma carga: lo único que los separa es el tope.
+    const r = autoAssign(
+      audio(["2027-01-14"]),
+      ctx,
+      [hermano("Ana", ["AUDIO"], 2), hermano("Beto", ["AUDIO"], 2)],
+      makeRandom(1),
+    );
+    check(
+      r.proposals[0]?.name === "Beto",
+      `quien ya tiene esa responsabilidad dos veces no la recibe otra vez (${r.proposals[0]?.name})`,
+    );
+
+    // Y si no hay nadie más, se le da igualmente, pero marcado.
+    const r2 = autoAssign(
+      audio(["2027-01-14"]),
+      ctx,
+      [hermano("Ana", ["AUDIO"], 2)],
+      makeRandom(1),
+    );
+    check(
+      r2.proposals[0]?.name === "Ana" && r2.proposals[0]?.forzada === "tope",
+      `sin nadie más se le da, avisando (${r2.proposals[0]?.forzada ?? "sin aviso"})`,
+    );
+  }
+
+  // Responsabilidades distintas cuentan aparte: dos de Audio y dos de Video
+  // no es repetir.
+  {
+    const fechas = ["2027-02-04", "2027-02-06", "2027-02-11", "2027-02-13"];
+    const mezcla: Position[] = [
+      { dateISO: fechas[0], day: "JUEVES", slotKey: "r_audio", slotLabel: "Audio", category: "AUDIO" },
+      { dateISO: fechas[1], day: "JUEVES", slotKey: "r_video", slotLabel: "Video", category: "VIDEO" },
+      { dateISO: fechas[2], day: "JUEVES", slotKey: "r_audio", slotLabel: "Audio", category: "AUDIO" },
+      { dateISO: fechas[3], day: "JUEVES", slotKey: "r_video", slotLabel: "Video", category: "VIDEO" },
+    ];
+    const r = autoAssign(mezcla, reuniones(fechas), [hermano("Ana", ["AUDIO", "VIDEO"])], makeRandom(1));
+    check(
+      r.proposals.length === 4 && r.proposals.every((p) => p.name === "Ana"),
+      `se cubren las cuatro casillas (${r.proposals.length})`,
+    );
+    check(
+      r.proposals.every((p) => !p.forzada),
+      "dos veces Audio y dos veces Video no cuenta como repetir",
+    );
+  }
 }
 console.log(fallos === 0 ? "\nTodo correcto." : `\n${fallos} comprobación(es) fallaron.`);
 process.exit(fallos === 0 ? 0 : 1);

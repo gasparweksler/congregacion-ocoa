@@ -9,19 +9,29 @@
 //      categoría.
 //   2. Nadie hace DOS cosas en la misma reunión. Es imposible físicamente, así
 //      que nunca se incumple: antes se deja el puesto sin cubrir.
-//   3. Se evita que quien ya tiene una PARTE en esa reunión reciba además una
+//   3. La MISMA responsabilidad, como mucho dos veces al mes, y nunca en dos
+//      reuniones seguidas. Se incumple solo si no queda nadie más (antes eso
+//      que dejar la casilla vacía), y entonces la propuesta sale marcada.
+//   4. Se evita que quien ya tiene una PARTE en esa reunión reciba además una
 //      responsabilidad. Esto sí se incumple como último recurso, y entonces se
 //      informa del conflicto en vez de ocultarlo.
-//   4. Reparto equilibrado: entre los candidatos válidos va el que menos carga
+//   5. Reparto equilibrado: entre los candidatos válidos va el que menos carga
 //      lleva en el mes (contando lo que ya tenía antes de repartir).
-//   5. Turnos espaciados: entre los que llevan la misma carga va el que lleva
-//      MÁS reuniones sin que le toque. Sin esta regla, el azar de la regla 6
+//   6. Turnos espaciados: entre los que llevan la misma carga va el que lleva
+//      MÁS reuniones sin que le toque. Sin esta regla, el azar de la regla 7
 //      hacía que a un hermano le tocaran dos reuniones seguidas mientras otro,
 //      igual de libre, no salía en toda la hoja.
-//   6. Entre iguales, al azar, para que no salgan siempre los mismos.
+//   7. Entre iguales, al azar, para que no salgan siempre los mismos.
 // ============================================================================
 
 import { normalizeName } from "@/lib/assignment-stats";
+
+/**
+ * Cuántas veces, como mucho, puede tocarle a un hermano la MISMA
+ * responsabilidad dentro de un mes. Otra responsabilidad distinta sí puede
+ * tocarle: el tope es por tarea, no por hermano.
+ */
+export const TOPE_MISMA_RESP = 2;
 
 /** Una casilla de responsabilidad que hay que cubrir en una fecha concreta. */
 export type Position = {
@@ -43,6 +53,18 @@ export type MeetingContext = {
   label: string;
   /** Parte concreta de cada nombre, para poder explicar el conflicto. */
   partLabelByName: Record<string, string>;
+  /**
+   * Qué responsabilidad (categoría) tiene ya cada nombre en esta reunión, con
+   * el nombre normalizado. Hace falta para la regla 3: no es lo mismo repetir
+   * "Audio" que hacer otra cosa distinta.
+   */
+  respCategoryByName?: Record<string, string[]>;
+  /**
+   * Es una reunión de al lado (del mes anterior o del siguiente). Cuenta para
+   * no repetir en reuniones seguidas, pero no para el tope del mes, que es de
+   * este mes.
+   */
+  fueraDelMes?: boolean;
 };
 
 export type Candidate = {
@@ -71,6 +93,13 @@ export type Proposal = {
   conflict: boolean;
   /** La parte que choca, para poder explicarlo. */
   conflictWith?: string;
+  /**
+   * Se tuvo que saltar la regla 3 porque no quedaba nadie más disponible:
+   *  "seguidas" → repite la misma responsabilidad en dos reuniones seguidas.
+   *  "tope"     → pasa de dos veces esa misma responsabilidad en el mes.
+   * Sin esto, la casilla se quedaría vacía; se marca para poder avisar.
+   */
+  forzada?: "seguidas" | "tope";
 };
 
 export type Uncovered = {
@@ -155,6 +184,45 @@ export function autoAssign(
     return Math.min(...suyos.map((i) => Math.abs(i - idx)));
   };
 
+  // --- La MISMA responsabilidad: cuántas veces y en qué reuniones ----------
+  // Se cuenta por categoría, no por casilla: "Pasa Micrófono 1" y "Pasa
+  // Micrófono 2" son la misma responsabilidad, y la entrada y el auditorio no.
+  const clave = (nombre: string, categoria: string) =>
+    `${normalizeName(nombre)}|${categoria}`;
+  const vecesEnElMes = new Map<string, number>();
+  const reunionesDeLaResp = new Map<string, number[]>();
+  const apuntarResp = (
+    nombre: string,
+    categoria: string,
+    dateISO: string,
+    delMes: boolean,
+  ) => {
+    if (!normalizeName(nombre) || !categoria) return;
+    const k = clave(nombre, categoria);
+    if (delMes) vecesEnElMes.set(k, (vecesEnElMes.get(k) ?? 0) + 1);
+    const i = indiceDe.get(dateISO);
+    if (i === undefined) return;
+    const suyas = reunionesDeLaResp.get(k);
+    if (suyas) suyas.push(i);
+    else reunionesDeLaResp.set(k, [i]);
+  };
+  for (const m of meetings) {
+    for (const [nombre, cats] of Object.entries(m.respCategoryByName ?? {})) {
+      for (const cat of cats) apuntarResp(nombre, cat, m.dateISO, !m.fueraDelMes);
+    }
+  }
+
+  /** Veces que lleva ESA responsabilidad este mes (lo previo y lo propuesto). */
+  const vecesDe = (c: Candidate, categoria: string): number =>
+    vecesEnElMes.get(clave(c.name, categoria)) ?? 0;
+
+  /** ¿Tiene ESA responsabilidad en la reunión de antes o en la de después? */
+  const seguidaDe = (c: Candidate, categoria: string, idx: number | undefined): boolean => {
+    if (idx === undefined) return false;
+    const suyas = reunionesDeLaResp.get(clave(c.name, categoria));
+    return !!suyas?.some((i) => Math.abs(i - idx) === 1);
+  };
+
   const porCategoria = new Map<string, Candidate[]>();
   for (const c of candidates) {
     for (const cat of c.categories) {
@@ -210,20 +278,35 @@ export function autoAssign(
       continue;
     }
 
-    // Regla 3: se prefiere a quien NO tenga una parte en esa reunión.
-    const sinParte = libres.filter((c) => !conParteAqui.has(normalizeName(c.name)));
-    const elegibles = sinParte.length > 0 ? sinParte : libres;
+    // Regla 3: la misma responsabilidad, como mucho dos veces al mes y nunca
+    // en dos reuniones seguidas. Se busca en este orden y se usa el primer
+    // grupo que tenga a alguien; si hay que bajar un escalón, la propuesta
+    // sale marcada para poder avisar.
+    const idx = indiceDe.get(pos.dateISO);
+    const bajoTope = libres.filter((c) => vecesDe(c, pos.category) < TOPE_MISMA_RESP);
+    const noSeguidas = (lista: Candidate[]) =>
+      lista.filter((c) => !seguidaDe(c, pos.category, idx));
+    const escalones: [Candidate[], Proposal["forzada"]][] = [
+      [noSeguidas(bajoTope), undefined],
+      [bajoTope, "seguidas"],
+      [noSeguidas(libres), "tope"],
+      [libres, "tope"],
+    ];
+    const [permitidos, forzada] = escalones.find(([lista]) => lista.length > 0)!;
+
+    // Regla 4: se prefiere a quien NO tenga una parte en esa reunión.
+    const sinParte = permitidos.filter((c) => !conParteAqui.has(normalizeName(c.name)));
+    const elegibles = sinParte.length > 0 ? sinParte : permitidos;
     const hayConflicto = sinParte.length === 0;
 
-    // Regla 4: menor carga total (la previa más lo ya repartido).
+    // Regla 5: menor carga total (la previa más lo ya repartido).
     const carga = (c: Candidate) => c.loadBefore + (added.get(c.publisherId) ?? 0);
     const minima = Math.min(...elegibles.map(carga));
     const menosCargados = elegibles.filter((c) => carga(c) === minima);
 
-    // Regla 5: de esos, el que lleva más reuniones sin que le toque. Es lo que
+    // Regla 6: de esos, el que lleva más reuniones sin que le toque. Es lo que
     // evita los turnos pegados (el sábado y, otra vez, el jueves siguiente)
     // mientras otro hermano igual de libre no sale en toda la hoja.
-    const idx = indiceDe.get(pos.dateISO);
     let empatados = menosCargados;
     if (idx !== undefined && menosCargados.length > 1) {
       const masDescansado = Math.max(
@@ -232,7 +315,7 @@ export function autoAssign(
       empatados = menosCargados.filter((c) => descanso(c.name, idx) === masDescansado);
     }
 
-    // Regla 6: azar entre los que empatan.
+    // Regla 7: azar entre los que empatan.
     const elegido = empatados[Math.floor(random() * empatados.length) % empatados.length];
 
     const m = porFecha.get(pos.dateISO);
@@ -250,12 +333,14 @@ export function autoAssign(
               m?.partLabelByName[normalizeName(elegido.name)] ?? "una parte de la reunión",
           }
         : {}),
+      ...(forzada ? { forzada } : {}),
     });
 
     added.set(elegido.publisherId, (added.get(elegido.publisherId) ?? 0) + 1);
     ocupadosAqui.add(normalizeName(elegido.name));
     ocupados.set(pos.dateISO, ocupadosAqui);
     apuntarTurno(elegido.name, pos.dateISO);
+    apuntarResp(elegido.name, pos.category, pos.dateISO, true);
   }
 
   // Orden final por fecha y casilla, para que la vista previa se lea bien.
